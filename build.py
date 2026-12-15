@@ -48,6 +48,7 @@ GLYPHS = {
     "A": [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
     "B": ["####.", "#...#", "#...#", "####.", "#...#", "#...#", "####."],
     "C": [".####", "#....", "#....", "#....", "#....", "#....", ".####"],
+    "D": ["####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####."],
     "E": ["#####", "#....", "#....", "####.", "#....", "#....", "#####"],
     "G": [".####", "#....", "#....", "#.###", "#...#", "#...#", ".###."],
     "I": ["###", ".#.", ".#.", ".#.", ".#.", ".#.", "###"],
@@ -125,13 +126,14 @@ def rect(x, y, size, fill, delay=None, rx=2):
     )
 
 
-def header(theme, text="YİĞİT YAŞAR"):
+def header(theme, text="ITSYIGIDO"):
     """The name drawn into a contribution graph, lighting up left to right."""
     t = THEMES[theme]
     rng = random.Random(7)
     word, width = text_cells(text, spacing=2)
     pad, cell, pitch = 3, 11, 14
-    cols, top, rows = width + pad * 2, 3 + 1, 3 + 7 + 2 + 2
+    lo, hi = min(r for _, r in word), max(r for _, r in word)
+    cols, top, rows = width + pad * 2, pad - lo, hi - lo + 1 + pad * 2
     w, h = cols * pitch, rows * pitch + 28
     parts = []
     for row in range(rows):

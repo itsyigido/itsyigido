@@ -1,6 +1,6 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="svg/header-dark.svg">
-  <img alt="Yiğit Yaşar" src="svg/header-light.svg" width="100%">
+  <img alt="itsyigido" src="svg/header-light.svg" width="100%">
 </picture>
 
 <br>
@@ -31,9 +31,9 @@
 
 <p>
   <a href="https://yigityasar.net/projects/unidio"><picture><source media="(prefers-color-scheme: dark)" srcset="svg/card-unidio-dark.svg"><img alt="Unidio" src="svg/card-unidio-light.svg" width="49%"></picture></a>
-  <a href="https://gmod.tr"><picture><source media="(prefers-color-scheme: dark)" srcset="svg/card-gmodtr-website-dark.svg"><img alt="GmodTR Website" src="svg/card-gmodtr-website-light.svg" width="49%"></picture></a>
-  <a href="https://gmod.tr/launcher"><picture><source media="(prefers-color-scheme: dark)" srcset="svg/card-gmodtr-launcher-dark.svg"><img alt="GmodTR Launcher" src="svg/card-gmodtr-launcher-light.svg" width="49%"></picture></a>
-  <a href="https://github.com/itsyigido/gmtr_votereward"><picture><source media="(prefers-color-scheme: dark)" srcset="svg/card-gmtr-votereward-dark.svg"><img alt="gmtr_votereward" src="svg/card-gmtr-votereward-light.svg" width="49%"></picture></a>
+  <a href="https://yigityasar.net/projects/gmodtr-website"><picture><source media="(prefers-color-scheme: dark)" srcset="svg/card-gmodtr-website-dark.svg"><img alt="GmodTR Website" src="svg/card-gmodtr-website-light.svg" width="49%"></picture></a>
+  <a href="https://yigityasar.net/projects/gmodtr-launcher"><picture><source media="(prefers-color-scheme: dark)" srcset="svg/card-gmodtr-launcher-dark.svg"><img alt="GmodTR Launcher" src="svg/card-gmodtr-launcher-light.svg" width="49%"></picture></a>
+  <a href="https://yigityasar.net/projects/gmtr_votereward"><picture><source media="(prefers-color-scheme: dark)" srcset="svg/card-gmtr-votereward-dark.svg"><img alt="gmtr_votereward" src="svg/card-gmtr-votereward-light.svg" width="49%"></picture></a>
 </p>
 
 <br>
