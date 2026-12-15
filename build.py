@@ -7,6 +7,7 @@ Everything is plain SVG + CSS keyframes: GitHub shows README images through
 <img>, which runs no JavaScript but does play CSS animations.
 """
 
+import json
 import random
 import sys
 from pathlib import Path
@@ -127,7 +128,12 @@ def rect(x, y, size, fill, delay=None, rx=2):
 
 
 def header(theme, text="ITSYIGIDO"):
-    """The name drawn into a contribution graph, lighting up left to right."""
+    """The name drawn into a contribution graph.
+
+    First every day of the graph fills in week by week with a random level, like
+    a real year of commits; then a sweep passes left to right, dimming the days
+    that are not part of a letter and lighting the ones that are.
+    """
     t = THEMES[theme]
     rng = random.Random(7)
     word, width = text_cells(text, spacing=2)
@@ -135,6 +141,8 @@ def header(theme, text="ITSYIGIDO"):
     lo, hi = min(r for _, r in word), max(r for _, r in word)
     cols, top, rows = width + pad * 2, pad - lo, hi - lo + 1 + pad * 2
     w, h = cols * pitch, rows * pitch + 28
+    shades = [t["empty"], *t["levels"]]  # 0 = no contributions, 4 = most
+    used_in, used_out = set(), set()
     parts = []
     for row in range(rows):
         for col in range(cols):
@@ -142,15 +150,30 @@ def header(theme, text="ITSYIGIDO"):
             c, r = col - pad, row - top
             near = any((c + dc, r + dr) in word for dc in (-1, 0, 1) for dr in (-1, 0, 1))
             if (c, r) in word:
-                level = 3
+                final = 4
             elif not near and rng.random() < 0.08:
-                # Faint "contributions" around the name, never touching a letter.
-                level = 0
+                final = 1  # faint days left around the name, never touching a letter
             else:
-                parts.append(rect(x, y, cell, t["empty"]))
-                continue
-            delay = 0.25 + col * 0.045 + rng.random() * 0.18
-            parts.append(rect(x, y, cell, t["levels"][level], delay))
+                final = 0
+            start = rng.choices(range(5), weights=[3, 3, 3, 2, 2])[0]
+            fill_in = 0.1 + col * 0.024 + row * 0.014 + rng.random() * 0.05
+            sweep = 2.1 + col * 0.028 + rng.random() * 0.08
+            used_in.add(start)
+            used_out.add((start, final))
+            parts.append(
+                f'<rect class="h" style="animation:in{start} .45s cubic-bezier(.3,1.5,.5,1) {fill_in:.2f}s both,'
+                f'out{start}{final} .5s ease-out {sweep:.2f}s forwards" x="{x}" y="{y}" width="{cell}" height="{cell}" '
+                f'rx="2" fill="{shades[final]}"/>'
+            )
+    css = [".h{transform-box:fill-box;transform-origin:center}",
+           "@media (prefers-reduced-motion:reduce){.h{animation:none!important}}"]
+    for k in sorted(used_in):
+        css.append(f"@keyframes in{k}{{0%{{fill:{t['empty']};transform:scale(.3)}}70%{{transform:scale(1.15)}}"
+                   f"100%{{fill:{shades[k]};transform:scale(1)}}}}")
+    for k, f in sorted(used_out):
+        pulse = "50%{transform:scale(1.3)}" if f == 4 else ""
+        css.append(f"@keyframes out{k}{f}{{0%{{fill:{shades[k]};transform:scale(1)}}{pulse}"
+                   f"100%{{fill:{shades[f]};transform:scale(1)}}}}")
     # The "Less ▢▢▢▢ More" legend from GitHub's own graph.
     ly = rows * pitch + 10
     lx = w - 5 * pitch - 80
@@ -158,7 +181,7 @@ def header(theme, text="ITSYIGIDO"):
     for i, color in enumerate([t["empty"], *t["levels"]]):
         parts.append(rect(lx + i * pitch, ly, cell, color))
     parts.append(f'<text x="{lx + 5 * pitch + 4}" y="{ly + 10}" font-family="{SANS}" font-size="12" fill="{t["muted"]}">More</text>')
-    return svg(w, h, theme, "".join(parts), label=text)
+    return svg(w, h, theme, "".join(parts), "\n".join(css), label=text)
 
 
 def portrait_cells(n):
@@ -249,103 +272,68 @@ def intro(theme):
     return svg(w, h, theme, "".join(parts), blink, label="Hi, I'm Yiğit Yaşar. " + INTRO)
 
 
-def heading(theme, word):
-    """A section title in the pixel font, followed by a row of cells to the edge."""
+def heading(theme, word, command):
+    """A section title like a terminal prompt: red block, the word, then a muted command."""
     t = THEMES[theme]
-    rng = random.Random(word)
-    cells, width = text_cells(word)
-    cell, pitch = 6, 8
-    w, h = 960, 7 * pitch
-    parts = []
-    for c, r in sorted(cells):
-        parts.append(rect(c * pitch, r * pitch, cell, t["levels"][3], 0.1 + c * 0.03 + rng.random() * 0.08, rx=1))
-    col = width + 3
-    while col * pitch + cell <= w:
-        level = rng.choice([0, 0, 1, 1, 2])
-        delay = 0.1 + col * 0.012
-        parts.append(rect(col * pitch, 3 * pitch, cell, t["levels"][level], delay, rx=1))
-        col += 1
-    return svg(w, h, theme, "".join(parts), label=word.title())
+    w, h = 960, 36
+    cmd_x = 26 + len(word) * 12.5 + 12
+    body = (
+        f"{rect(0, 11, 14, t['levels'][3], 0.1)}"
+        f'<text class="f" style="animation-delay:.2s" x="26" y="26" font-family="{SANS}" font-size="22" font-weight="700" fill="{t["text"]}">{escape(word)}</text>'
+        f'<text class="f" style="animation-delay:.45s" x="{cmd_x:.1f}" y="25" font-family="{MONO}" font-size="15" fill="{t["muted"]}">{escape(command)}</text>'
+    )
+    return svg(w, h, theme, body, label=word)
 
 
-STACK = ["Lua", "JavaScript", "TypeScript", "Python", "Java", "C#", "HTML & CSS", "React", "Node.js", "Electron"]
+ICONS = json.loads((ROOT / "icons.json").read_text())
+
+# Brand colors, with a per-theme override where the brand color vanishes on that background.
+STACK = {
+    "Lua": ("#2c2d72", {"dark": "#8f91ee"}),
+    "JavaScript": ("#f7df1e", {"light": "#d4b106"}),
+    "TypeScript": ("#3178c6", {}),
+    "Python": ("#3776ab", {"dark": "#5b9bd5"}),
+    "Java": ("#ed8b00", {}),
+    "C#": ("#9b4f96", {"dark": "#c27bbd"}),
+    "HTML": ("#e34f26", {}),
+    "CSS": ("#1572b6", {"dark": "#3d9be0"}),
+    "React": ("#61dafb", {"light": "#087ea4"}),
+    "Node.js": ("#5fa04e", {}),
+    "Electron": ("#47848f", {"dark": "#7fb9c4"}),
+}
+
+
+def icon(name, x, y, size, color):
+    """One logo from icons.json as a nested <svg>, filled (or stroked) in `color`."""
+    ic = ICONS[name]
+    paint = (
+        f'fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"'
+        if ic["stroke"]
+        else f'fill="{color}"'
+    )
+    paths = "".join(f'<path d="{d}"/>' for d in ic["paths"])
+    return f'<svg x="{x}" y="{y}" width="{size}" height="{size}" viewBox="{ic["viewBox"]}" {paint}>{paths}</svg>'
 
 
 def stack(theme):
-    """Tech chips that pop in one after another, wrapping to the width."""
+    """Tech chips with their logos, popping in one after another and wrapping to the width."""
     t = THEMES[theme]
-    w, gap, chip_h = 960, 12, 38
+    w, gap, chip_h, logo = 960, 12, 40, 20
     x = y = 0
     parts = []
-    for i, name in enumerate(STACK):
-        cw = 46 + len(name) * 8.6
+    for i, (name, (color, override)) in enumerate(STACK.items()):
+        cw = 56 + len(name) * 8.6
         if x + cw > w:
             x, y = 0, y + chip_h + gap
         d = 0.2 + i * 0.09
         parts.append(
             f'<g class="f" style="animation-delay:{d:.2f}s">'
             f'<rect x="{x + .5}" y="{y + .5}" width="{cw:.1f}" height="{chip_h - 1}" rx="8" fill="{t["card"]}" stroke="{t["border"]}"/>'
-            f"{rect(x + 14, y + 14, 10, t['levels'][3 - i % 3], d + 0.15)}"
-            f'<text x="{x + 32}" y="{y + 24}" font-family="{SANS}" font-size="14.5" font-weight="600" fill="{t["text"]}">{escape(name)}</text></g>'
+            f'<g class="c" style="animation-delay:{d + 0.15:.2f}s">{icon(name, x + 13, y + (chip_h - logo) / 2, logo, override.get(theme, color))}</g>'
+            f'<text x="{x + 40}" y="{y + 25}" font-family="{SANS}" font-size="14.5" font-weight="600" fill="{t["text"]}">{escape(name)}</text></g>'
         )
         x += cw + gap
     return svg(w, y + chip_h + 1, theme, "".join(parts), label="Tech stack: " + ", ".join(STACK))
-
-
-PROJECTS = [
-    {
-        "slug": "unidio",
-        "title": "Unidio",
-        "status": "solo project",
-        "text": "A macOS app that records lectures, transcribes them live and turns them into notes, quizzes and exam guides with a local AI. No account, no cloud.",
-        "tags": "Python · Whisper · local LLM · macOS",
-    },
-    {
-        "slug": "gmodtr-website",
-        "title": "GmodTR Website",
-        "status": "live",
-        "text": "The Turkish Garry's Mod server list with live player counts and voting. Team project: I worked on the UI and backend fixes.",
-        "tags": "UI · Backend",
-    },
-    {
-        "slug": "gmodtr-launcher",
-        "title": "GmodTR Launcher",
-        "status": "live",
-        "text": "Desktop launcher for browsing Turkish Garry's Mod servers and joining with one click. Team project: UI and backend fixes.",
-        "tags": "Desktop · UI · Backend",
-    },
-    {
-        "slug": "gmtr-votereward",
-        "title": "gmtr_votereward",
-        "status": "open source",
-        "text": "Automates gmod.tr server votes and hands out in-game rewards instantly, light enough to cause no server lag.",
-        "tags": "Lua · Garry's Mod",
-    },
-]
-
-
-def card(theme, p, index):
-    """One project card: a strip of cells sweeps across the top, then the text."""
-    t = THEMES[theme]
-    rng = random.Random(p["slug"])
-    w, h = 470, 178
-    base = 0.2 + index * 0.15
-    parts = [f'<rect x=".5" y=".5" width="{w - 1}" height="{h - 1}" rx="12" fill="{t["card"]}" stroke="{t["border"]}"/>']
-    cell, pitch = 8, 11
-    for i in range((w - 40) // pitch + 1):
-        level = rng.choice([0, 1, 1, 2, 3])
-        parts.append(rect(20 + i * pitch, 20, cell, t["levels"][level], base + i * 0.018, rx=1.5))
-    parts.append(f'<text class="f" style="animation-delay:{base + .3:.2f}s" x="20" y="64" font-family="{SANS}" font-size="20" font-weight="700" fill="{t["text"]}">{escape(p["title"])}</text>')
-    pill_w = 16 + len(p["status"]) * 7.2
-    parts.append(
-        f'<g class="f" style="animation-delay:{base + .4:.2f}s">'
-        f'<rect x="{w - 20 - pill_w:.1f}" y="47" width="{pill_w:.1f}" height="22" rx="11" fill="none" stroke="{t["accent"]}"/>'
-        f'<text x="{w - 20 - pill_w / 2:.1f}" y="62" text-anchor="middle" font-family="{SANS}" font-size="12" font-weight="600" fill="{t["accent"]}">{escape(p["status"])}</text></g>'
-    )
-    for i, line in enumerate(wrap(p["text"], 60)[:3]):
-        parts.append(f'<text class="f" style="animation-delay:{base + .5 + i * .1:.2f}s" x="20" y="{94 + i * 20}" font-family="{SANS}" font-size="13.5" fill="{t["muted"]}">{escape(line)}</text>')
-    parts.append(f'<text class="f" style="animation-delay:{base + .9:.2f}s" x="20" y="{h - 18}" font-family="{MONO}" font-size="12" fill="{t["accent"]}">{escape(p["tags"])}</text>')
-    return svg(w, h, theme, "".join(parts), label=f'{p["title"]}: {p["text"]}')
 
 
 def draw_avatar():
@@ -376,12 +364,8 @@ def main():
             "header": header(theme),
             "intro": intro(theme),
             "stack": stack(theme),
-            "h-stack": heading(theme, "STACK"),
-            "h-projects": heading(theme, "PROJECTS"),
-            "h-contact": heading(theme, "CONTACT"),
+            "h-stack": heading(theme, "stack", "ls ~/stack"),
         }
-        for i, p in enumerate(PROJECTS):
-            files[f"card-{p['slug']}"] = card(theme, p, i)
         for name, content in files.items():
             (OUT / f"{name}-{theme}.svg").write_text(content, encoding="utf-8")
     print(f"wrote {len(list(OUT.glob('*.svg')))} files to {OUT}")
