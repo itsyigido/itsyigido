@@ -1,23 +1,21 @@
 """Builds the animated SVGs for the GitHub profile README.
 
     python3 -I build.py            # writes svg/*-dark.svg and svg/*-light.svg
-    python3 -I build.py --avatar   # redraws photo.png from the site favicon first
 
-Everything is plain SVG + CSS keyframes: GitHub shows README images through
-<img>, which runs no JavaScript but does play CSS animations.
+Everything is plain SVG with CSS keyframes and SMIL: GitHub shows README images
+through <img>, which runs no JavaScript but does play both kinds of animation.
 """
 
 import json
 import random
-import sys
+import re
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).parent
 OUT = ROOT / "svg"
-PHOTO = ROOT / "photo.png"
+LOGO = ROOT / "logo.svg"  # yigityasar.net favicon
 
 THEMES = {
     "dark": {
@@ -127,6 +125,40 @@ def rect(x, y, size, fill, delay=None, rx=2):
     )
 
 
+def staircase(lags, x, y, w, pitch, start, step, color="#fff"):
+    """A mask shape that opens a grid area one column per `step` seconds, row r trailing by lags[r] columns.
+
+    It is one polygon with a staircase edge that slides right in whole cells, so the
+    browser moves a single element however many cells it uncovers.
+    """
+    steps = w // pitch + max(lags) + 1
+    left = -(steps * pitch + w)
+    pts = [(left, 0)]
+    for r, lag in enumerate(lags):
+        pts += [((1 - lag) * pitch, r * pitch), ((1 - lag) * pitch, (r + 1) * pitch)]
+    pts.append((left, len(lags) * pitch))
+    poly = " ".join(f"{px},{py}" for px, py in pts)
+    shifts = ";".join(f"{i * pitch} 0" for i in range(steps + 1))
+    return (
+        f'<polygon points="{poly}" fill="{color}" transform="translate({x - pitch} {y})">'
+        f'<animateTransform attributeName="transform" type="translate" additive="sum" values="{shifts}" '
+        f'calcMode="discrete" begin="{start}s" dur="{steps * step:.2f}s" fill="freeze"/></polygon>'
+    )
+
+
+def mask(mask_id, x, y, w, h, *shapes):
+    return f'<mask id="{mask_id}" maskUnits="userSpaceOnUse" x="{x}" y="{y}" width="{w}" height="{h}">{"".join(shapes)}</mask>'
+
+
+def empty_grid(pattern_id, x, y, w, h, pitch, cell, color):
+    """A whole grid of empty cells drawn as one pattern-filled rect."""
+    return (
+        f'<pattern id="{pattern_id}" width="{pitch}" height="{pitch}" patternUnits="userSpaceOnUse" x="{x}" y="{y}">'
+        f'<rect width="{cell}" height="{cell}" rx="2" fill="{color}"/></pattern>'
+        f'<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="url(#{pattern_id})"/>'
+    )
+
+
 def header(theme, text="ITSYIGIDO"):
     """The name drawn into a contribution graph.
 
@@ -142,8 +174,7 @@ def header(theme, text="ITSYIGIDO"):
     cols, top, rows = width + pad * 2, pad - lo, hi - lo + 1 + pad * 2
     w, h = cols * pitch, rows * pitch + 28
     shades = [t["empty"], *t["levels"]]  # 0 = no contributions, 4 = most
-    used_in, used_out = set(), set()
-    parts = []
+    table, name = [], []
     for row in range(rows):
         for col in range(cols):
             x, y = col * pitch, row * pitch
@@ -156,24 +187,22 @@ def header(theme, text="ITSYIGIDO"):
             else:
                 final = 0
             start = rng.choices(range(5), weights=[3, 3, 3, 2, 2])[0]
-            fill_in = 0.1 + col * 0.024 + row * 0.014 + rng.random() * 0.05
-            sweep = 2.1 + col * 0.028 + rng.random() * 0.08
-            used_in.add(start)
-            used_out.add((start, final))
-            parts.append(
-                f'<rect class="h" style="animation:in{start} .45s cubic-bezier(.3,1.5,.5,1) {fill_in:.2f}s both,'
-                f'out{start}{final} .5s ease-out {sweep:.2f}s forwards" x="{x}" y="{y}" width="{cell}" height="{cell}" '
-                f'rx="2" fill="{shades[final]}"/>'
-            )
-    css = [".h{transform-box:fill-box;transform-origin:center}",
-           "@media (prefers-reduced-motion:reduce){.h{animation:none!important}}"]
-    for k in sorted(used_in):
-        css.append(f"@keyframes in{k}{{0%{{fill:{t['empty']};transform:scale(.3)}}70%{{transform:scale(1.15)}}"
-                   f"100%{{fill:{shades[k]};transform:scale(1)}}}}")
-    for k, f in sorted(used_out):
-        pulse = "50%{transform:scale(1.3)}" if f == 4 else ""
-        css.append(f"@keyframes out{k}{f}{{0%{{fill:{shades[k]};transform:scale(1)}}{pulse}"
-                   f"100%{{fill:{shades[f]};transform:scale(1)}}}}")
+            if start:
+                table.append(rect(x, y, cell, shades[start]))
+            if final:
+                name.append(rect(x, y, cell, shades[final]))
+    gw, gh = cols * pitch, rows * pitch
+    parts = [
+        empty_grid(f"empty-{theme}", 0, 0, gw, gh, pitch, cell, t["empty"]),
+        # The year fills in week by week: each column top to bottom, lower rows a little later.
+        # Then a sweep passes left to right, wiping the year (black copy) and drawing the name.
+        mask(f"fill-{theme}", 0, 0, gw, gh,
+             staircase([round(r * 0.6) for r in range(rows)], 0, 0, gw, pitch, 0.1, 0.024),
+             staircase([0] * rows, 0, 0, gw, pitch, 2.1, 0.028, color="#000")),
+        f'<g mask="url(#fill-{theme})">{"".join(table)}</g>',
+        mask(f"sweep-{theme}", 0, 0, gw, gh, staircase([0] * rows, 0, 0, gw, pitch, 2.1, 0.028)),
+        f'<g mask="url(#sweep-{theme})">{"".join(name)}</g>',
+    ]
     # The "Less ▢▢▢▢ More" legend from GitHub's own graph.
     ly = rows * pitch + 10
     lx = w - 5 * pitch - 80
@@ -181,25 +210,7 @@ def header(theme, text="ITSYIGIDO"):
     for i, color in enumerate([t["empty"], *t["levels"]]):
         parts.append(rect(lx + i * pitch, ly, cell, color))
     parts.append(f'<text x="{lx + 5 * pitch + 4}" y="{ly + 10}" font-family="{SANS}" font-size="12" fill="{t["muted"]}">More</text>')
-    return svg(w, h, theme, "".join(parts), "\n".join(css), label=text)
-
-
-def portrait_cells(n):
-    """Downsamples photo.png to an n x n grid of colors (None where transparent)."""
-    img = Image.open(PHOTO).convert("RGBA").resize((n, n), Image.Resampling.BOX)
-    grid = []
-    for y in range(n):
-        row = []
-        for x in range(n):
-            r, g, b, a = img.getpixel((x, y))
-            if a < 128:
-                row.append(None)
-            elif min(r, g, b) > 200:
-                row.append("#ffffff")  # keep light strokes crisp after downsampling
-            else:
-                row.append(f"#{r:02x}{g:02x}{b:02x}")
-        grid.append(row)
-    return grid
+    return svg(w, h, theme, "".join(parts), label=text)
 
 
 def wrap(text, limit):
@@ -218,27 +229,35 @@ INTRO = (
     "to AI apps that run entirely on your own computer. Turning an idea into a "
     "product people actually use is what excites me most."
 )
-NOW = "$ now building: Unidio, local AI lecture notes for macOS"
+NOW = "$ now building: skills, agents & tools that make Claude smarter and better"
+
+
+def logo(x, y, size, theme, start=0.2, step=0.04, pitch=14):
+    """The site logo, revealed cell by cell in a diagonal wave from the top-left corner.
+
+    One staircase-shaped mask slides right a cell at a time, so a whole diagonal of
+    cells opens per step while the browser animates a single element.
+    """
+    t = THEMES[theme]
+    inner = re.sub(r"^.*?<svg[^>]*>|</svg>\s*$", "", LOGO.read_text(), flags=re.S)
+    view = re.search(r'viewBox="([^"]+)"', LOGO.read_text()).group(1)
+    n = size // pitch
+    return (
+        empty_grid(f"grid-{theme}", x, y, size, size, pitch, pitch - 3, t["empty"])
+        + mask(f"wave-{theme}", x, y, size, size, staircase(list(range(n)), x, y, size, pitch, start, step))
+        + f'<g mask="url(#wave-{theme})"><svg x="{x}" y="{y}" width="{size}" height="{size}" viewBox="{view}">{inner}</svg></g>'
+    )
 
 
 def intro(theme):
-    """Pixel portrait on the left, text that builds itself on the right."""
+    """The site logo on the left, text that builds itself on the right."""
     t = THEMES[theme]
-    rng = random.Random(11)
-    n, cell, pitch = 22, 11, 14
+    n, pitch = 22, 14
     w, h = 960, n * pitch + 4
-    parts = []
-    for y, row in enumerate(portrait_cells(n)):
-        for x, color in enumerate(row):
-            px, py = x * pitch, y * pitch + 2
-            if color is None:
-                parts.append(rect(px, py, cell, t["empty"]))
-            else:
-                # Diagonal wave from the top-left corner.
-                parts.append(rect(px, py, cell, color, 0.2 + (x + y) * 0.04 + rng.random() * 0.12))
+    parts = [logo(0, 2, n * pitch, theme)]
 
     tx = n * pitch + 44
-    parts.append(f'<text class="f" style="animation-delay:.5s" x="{tx}" y="58" font-family="{SANS}" font-size="34" font-weight="700" fill="{t["text"]}">Hi, I\'m Yiğit Yaşar</text>')
+    parts.append(f'<text class="f" style="animation-delay:.5s" x="{tx}" y="58" font-family="{SANS}" font-size="34" font-weight="700" fill="{t["text"]}">Hi, I\'m Yiğit</text>')
     parts.append(f'<text class="f" style="animation-delay:.8s" x="{tx}" y="92" font-family="{SANS}" font-size="18" font-weight="600" fill="{t["accent"]}">Coding experiences, not dreams.</text>')
     for i, line in enumerate(wrap(INTRO, 66)):
         parts.append(
@@ -247,7 +266,8 @@ def intro(theme):
         )
 
     # Typed terminal line: a clip rect grows one character at a time.
-    ty, char_w = h - 34, 9.05
+    ty, mono_size = h - 34, 13
+    char_w = mono_size * 0.603  # monospace advance width
     start = 2.2
     steps = len(NOW)
     widths = ";".join(f"{i * char_w:.1f}" for i in range(steps + 1))
@@ -259,7 +279,7 @@ def intro(theme):
     )
     parts.append(f'<rect x="{tx - 14}" y="{ty - 24}" width="{w - tx + 14}" height="38" rx="8" fill="{t["card"]}" stroke="{t["border"]}"/>')
     parts.append(
-        f'<text clip-path="url(#type-{theme})" x="{tx}" y="{ty}" font-family="{MONO}" font-size="15" fill="{t["text"]}">'
+        f'<text clip-path="url(#type-{theme})" x="{tx}" y="{ty}" font-family="{MONO}" font-size="{mono_size}" fill="{t["text"]}">'
         f'<tspan fill="{t["accent"]}">$</tspan>{escape(NOW[1:])}</text>'
     )
     # Blinking block cursor that waits at the start, then follows the text.
@@ -269,7 +289,7 @@ def intro(theme):
         f'calcMode="discrete" begin="{start}s" dur="{dur:.2f}s" fill="freeze"/></rect>'
     )
     blink = ".k{animation:blink 1s steps(1) infinite}@keyframes blink{50%{opacity:0}}"
-    return svg(w, h, theme, "".join(parts), blink, label="Hi, I'm Yiğit Yaşar. " + INTRO)
+    return svg(w, h, theme, "".join(parts), blink, label="Hi, I'm Yiğit. " + INTRO)
 
 
 def heading(theme, word, command):
@@ -336,28 +356,7 @@ def stack(theme):
     return svg(w, y + chip_h + 1, theme, "".join(parts), label="Tech stack: " + ", ".join(STACK))
 
 
-def draw_avatar():
-    """Rasterises yigityasar.net's favicon (gradient circle with a Y) to photo.png."""
-    size = 440
-    grad = Image.new("RGBA", (size, size))
-    top, bottom = (0xFF, 0x2D, 0x7A), (0x7C, 0x3A, 0xED)
-    for y in range(size):
-        for x in range(size):
-            k = (x + y) / (2 * (size - 1))
-            grad.putpixel((x, y), tuple(round(a + (b - a) * k) for a, b in zip(top, bottom)) + (255,))
-    mask = Image.new("L", (size, size), 0)
-    s = size / 100
-    ImageDraw.Draw(mask).ellipse([2 * s, 2 * s, 98 * s, 98 * s], fill=255)
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    img.paste(grad, mask=mask)
-    font = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial Bold.ttf", round(50 * s))
-    ImageDraw.Draw(img).text((50 * s, 65 * s), "Y", font=font, fill="white", anchor="ms")
-    img.save(PHOTO)
-
-
 def main():
-    if "--avatar" in sys.argv:
-        draw_avatar()
     OUT.mkdir(exist_ok=True)
     for theme in THEMES:
         files = {

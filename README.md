@@ -7,7 +7,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="svg/intro-dark.svg?v=2">
-  <img alt="Hi, I'm Yiğit Yaşar. I build projects that solve a real problem, from Garry's Mod server systems to AI apps that run entirely on your own computer." src="svg/intro-light.svg?v=2" width="100%">
+  <img alt="Hi, I'm Yiğit. I build projects that solve a real problem, from Garry's Mod server systems to AI apps that run entirely on your own computer." src="svg/intro-light.svg?v=2" width="100%">
 </picture>
 
 <br><br>
