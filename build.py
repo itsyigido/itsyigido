@@ -2,8 +2,8 @@
 
     python3 -I build.py            # writes svg/*-dark.svg and svg/*-light.svg
 
-Everything is plain SVG with CSS keyframes and SMIL: GitHub shows README images
-through <img>, which runs no JavaScript but does play both kinds of animation.
+Everything is plain SVG with CSS keyframes: GitHub shows README images through
+<img>, which runs no JavaScript but does play CSS animation.
 """
 
 import json
@@ -125,7 +125,7 @@ def rect(x, y, size, fill, delay=None, rx=2):
     )
 
 
-def staircase(lags, x, y, w, pitch, start, step, color="#fff"):
+def staircase(name, lags, x, y, w, pitch, start, step, color="#fff"):
     """A mask shape that opens a grid area one column per `step` seconds, row r trailing by lags[r] columns.
 
     It is one polygon with a staircase edge that slides right in whole cells, so the
@@ -138,16 +138,32 @@ def staircase(lags, x, y, w, pitch, start, step, color="#fff"):
         pts += [((1 - lag) * pitch, r * pitch), ((1 - lag) * pitch, (r + 1) * pitch)]
     pts.append((left, len(lags) * pitch))
     poly = " ".join(f"{px},{py}" for px, py in pts)
-    shifts = ";".join(f"{i * pitch} 0" for i in range(steps + 1))
+    # CSS steps(), not SMIL: Safari redraws the whole image on every SMIL step. The resting
+    # transform is the end state, so with reduced motion the area is simply open.
+    end = f"translateX({steps * pitch}px)"
     return (
-        f'<polygon points="{poly}" fill="{color}" transform="translate({x - pitch} {y})">'
-        f'<animateTransform attributeName="transform" type="translate" additive="sum" values="{shifts}" '
-        f'calcMode="discrete" begin="{start}s" dur="{steps * step:.2f}s" fill="freeze"/></polygon>'
+        f"<style>.{name}{{transform:{end};animation:{name} {steps * step:.2f}s steps({steps}) {start}s both}}"
+        f"@keyframes {name}{{from{{transform:none}}to{{transform:{end}}}}}"
+        f"@media (prefers-reduced-motion:reduce){{.{name}{{animation:none!important}}}}</style>"
+        f'<g transform="translate({x - pitch} {y})"><polygon class="{name}" points="{poly}" fill="{color}"/></g>'
     )
 
 
 def mask(mask_id, x, y, w, h, *shapes):
     return f'<mask id="{mask_id}" maskUnits="userSpaceOnUse" x="{x}" y="{y}" width="{w}" height="{h}">{"".join(shapes)}</mask>'
+
+
+def cells(by_color, size, rx=2):
+    """Many same-sized rounded cells as one path per colour: the browser redraws a
+    handful of elements per animation step instead of hundreds."""
+    side = size - 2 * rx
+    arc = f"a{rx},{rx} 0 0 1"
+    return "".join(
+        f'<path fill="{color}" d="'
+        + "".join(f"M{x + rx},{y}h{side}{arc} {rx},{rx}v{side}{arc} -{rx},{rx}h-{side}{arc} -{rx},-{rx}v-{side}{arc} {rx},-{rx}z" for x, y in spots)
+        + '"/>'
+        for color, spots in by_color.items()
+    )
 
 
 def empty_grid(pattern_id, x, y, w, h, pitch, cell, color):
@@ -174,7 +190,7 @@ def header(theme, text="ITSYIGIDO"):
     cols, top, rows = width + pad * 2, pad - lo, hi - lo + 1 + pad * 2
     w, h = cols * pitch, rows * pitch + 28
     shades = [t["empty"], *t["levels"]]  # 0 = no contributions, 4 = most
-    table, name = [], []
+    table, name = {}, {}
     for row in range(rows):
         for col in range(cols):
             x, y = col * pitch, row * pitch
@@ -188,20 +204,20 @@ def header(theme, text="ITSYIGIDO"):
                 final = 0
             start = rng.choices(range(5), weights=[3, 3, 3, 2, 2])[0]
             if start:
-                table.append(rect(x, y, cell, shades[start]))
+                table.setdefault(shades[start], []).append((x, y))
             if final:
-                name.append(rect(x, y, cell, shades[final]))
+                name.setdefault(shades[final], []).append((x, y))
     gw, gh = cols * pitch, rows * pitch
     parts = [
         empty_grid(f"empty-{theme}", 0, 0, gw, gh, pitch, cell, t["empty"]),
         # The year fills in week by week: each column top to bottom, lower rows a little later.
         # Then a sweep passes left to right, wiping the year (black copy) and drawing the name.
         mask(f"fill-{theme}", 0, 0, gw, gh,
-             staircase([round(r * 0.6) for r in range(rows)], 0, 0, gw, pitch, 0.1, 0.024),
-             staircase([0] * rows, 0, 0, gw, pitch, 2.1, 0.028, color="#000")),
-        f'<g mask="url(#fill-{theme})">{"".join(table)}</g>',
-        mask(f"sweep-{theme}", 0, 0, gw, gh, staircase([0] * rows, 0, 0, gw, pitch, 2.1, 0.028)),
-        f'<g mask="url(#sweep-{theme})">{"".join(name)}</g>',
+             staircase("fill", [round(r * 0.6) for r in range(rows)], 0, 0, gw, pitch, 0.1, 0.024),
+             staircase("wipe", [0] * rows, 0, 0, gw, pitch, 2.1, 0.028, color="#000")),
+        f'<g mask="url(#fill-{theme})">{cells(table, cell)}</g>',
+        mask(f"sweep-{theme}", 0, 0, gw, gh, staircase("sweep", [0] * rows, 0, 0, gw, pitch, 2.1, 0.028)),
+        f'<g mask="url(#sweep-{theme})">{cells(name, cell)}</g>',
     ]
     # The "Less ▢▢▢▢ More" legend from GitHub's own graph.
     ly = rows * pitch + 10
@@ -238,13 +254,11 @@ def logo(x, y, size, theme, start=0.2, step=0.04, pitch=14):
     One staircase-shaped mask slides right a cell at a time, so a whole diagonal of
     cells opens per step while the browser animates a single element.
     """
-    t = THEMES[theme]
     inner = re.sub(r"^.*?<svg[^>]*>|</svg>\s*$", "", LOGO.read_text(), flags=re.S)
     view = re.search(r'viewBox="([^"]+)"', LOGO.read_text()).group(1)
     n = size // pitch
     return (
-        empty_grid(f"grid-{theme}", x, y, size, size, pitch, pitch - 3, t["empty"])
-        + mask(f"wave-{theme}", x, y, size, size, staircase(list(range(n)), x, y, size, pitch, start, step))
+        mask(f"wave-{theme}", x, y, size, size, staircase("wave", list(range(n)), x, y, size, pitch, start, step))
         + f'<g mask="url(#wave-{theme})"><svg x="{x}" y="{y}" width="{size}" height="{size}" viewBox="{view}">{inner}</svg></g>'
     )
 
@@ -265,31 +279,37 @@ def intro(theme):
             f'font-family="{SANS}" font-size="15.5" fill="{t["muted"]}">{escape(line)}</text>'
         )
 
-    # Typed terminal line: a clip rect grows one character at a time.
+    # Typed terminal line: a card-coloured cover shrinks toward the right one character
+    # at a time, and the cursor steps along with it. CSS steps(), not SMIL: Safari
+    # redraws the whole image on every SMIL step but not on a CSS transform step.
+    # The resting transforms are the end state, so with reduced motion the line is simply there.
     ty, mono_size = h - 34, 13
     char_w = mono_size * 0.603  # monospace advance width
     start = 2.2
     steps = len(NOW)
-    widths = ";".join(f"{i * char_w:.1f}" for i in range(steps + 1))
     dur = steps * 0.045
-    parts.append(
-        f'<clipPath id="type-{theme}"><rect x="{tx}" y="{ty - 20}" height="30" width="0">'
-        f'<animate attributeName="width" values="{widths}" calcMode="discrete" begin="{start}s" dur="{dur:.2f}s" fill="freeze"/>'
-        f"</rect></clipPath>"
-    )
+    span = steps * char_w
     parts.append(f'<rect x="{tx - 14}" y="{ty - 24}" width="{w - tx + 14}" height="38" rx="8" fill="{t["card"]}" stroke="{t["border"]}"/>')
     parts.append(
-        f'<text clip-path="url(#type-{theme})" x="{tx}" y="{ty}" font-family="{MONO}" font-size="{mono_size}" fill="{t["text"]}">'
-        f'<tspan fill="{t["accent"]}">$</tspan>{escape(NOW[1:])}</text>'
+        f'<g font-family="{MONO}" font-size="{mono_size}">'
+        f'<text x="{tx}" y="{ty}" fill="{t["accent"]}">$</text>'
+        # textLength pins the width to what the typing steps assume, whatever monospace font the viewer
+        # has. Safari ignores it on text with a <tspan>, hence the "$" as its own element.
+        f'<text x="{tx + 2 * char_w:.1f}" y="{ty}" textLength="{(steps - 2) * char_w:.1f}" lengthAdjust="spacingAndGlyphs" '
+        f'fill="{t["text"]}">{escape(NOW[2:])}</text></g>'
     )
+    parts.append(f'<rect class="tc" x="{tx}" y="{ty - 20}" width="{span:.1f}" height="30" fill="{t["card"]}"/>')
     # Blinking block cursor that waits at the start, then follows the text.
-    parts.append(
-        f'<rect class="k" x="{tx}" y="{ty - 14}" width="8" height="17" fill="{t["accent"]}">'
-        f'<animate attributeName="x" values="{";".join(f"{tx + i * char_w:.1f}" for i in range(steps + 1))}" '
-        f'calcMode="discrete" begin="{start}s" dur="{dur:.2f}s" fill="freeze"/></rect>'
+    parts.append(f'<g class="tm"><rect class="k" x="{tx}" y="{ty - 14}" width="8" height="17" fill="{t["accent"]}"/></g>')
+    css = (
+        ".k{animation:blink 1s steps(1) infinite}@keyframes blink{50%{opacity:0}}"
+        f".tc{{transform-box:fill-box;transform-origin:right;transform:scaleX(0);animation:cover {dur:.2f}s steps({steps}) {start}s both}}"
+        "@keyframes cover{from{transform:scaleX(1)}to{transform:scaleX(0)}}"
+        f".tm{{transform:translateX({span:.1f}px);animation:caret {dur:.2f}s steps({steps}) {start}s both}}"
+        f"@keyframes caret{{from{{transform:none}}to{{transform:translateX({span:.1f}px)}}}}"
+        "@media (prefers-reduced-motion:reduce){.tc,.tm{animation:none!important}}"
     )
-    blink = ".k{animation:blink 1s steps(1) infinite}@keyframes blink{50%{opacity:0}}"
-    return svg(w, h, theme, "".join(parts), blink, label="Hi, I'm Yiğit. " + INTRO)
+    return svg(w, h, theme, "".join(parts), css, label="Hi, I'm Yiğit. " + INTRO)
 
 
 def heading(theme, word, command):
